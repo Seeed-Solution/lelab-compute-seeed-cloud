@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lelab-compute-seeed-cloud"
+version = "0.1.0"
+description = "Seeed Cloud Platform compute provider for LeLab"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.entry-points."lelab.compute_providers"]
+seeed_cloud = "lelab_compute_seeed_cloud.provider:create_provider"
+
+[project.scripts]
+lelab-seeed = "lelab_compute_seeed_cloud.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["lelab_compute_seeed_cloud*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
