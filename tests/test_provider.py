@@ -172,6 +172,60 @@ def test_provider_fetches_dynamic_flavors_and_uses_gpu_type(monkeypatch, tmp_pat
     assert client.calls[0]["flavor"] == "a100"
 
 
+def test_provider_fetches_public_flavors_without_token(monkeypatch) -> None:
+    from lelab_compute_seeed_cloud import provider as provider_module
+    from lelab_compute_seeed_cloud.provider import SeeedCloudProvider
+
+    class _CatalogClient:
+        def __init__(self, base_url: str, token: str) -> None:
+            self.base_url = base_url
+            self.token = token
+
+        def list_flavors(self):
+            return [{"name": "a100", "gpu_type": "A100"}]
+
+    monkeypatch.setattr(provider_module, "SeeedCloudClient", _CatalogClient)
+
+    provider = SeeedCloudProvider(base_url="https://gpu.example.com/api", token="")
+
+    assert provider.is_configured() is False
+    assert provider.list_flavors() == [
+        {
+            "name": "a100",
+            "pretty_name": "Nvidia A100",
+            "cpu": "",
+            "ram": "",
+            "accelerator": "A100",
+            "unit_cost_usd": 0,
+            "unit_label": "hour",
+            "gpu_type": "A100",
+        }
+    ]
+
+
+def test_provider_auth_status_reports_expired_token(monkeypatch) -> None:
+    from lelab_compute_seeed_cloud import provider as provider_module
+    from lelab_compute_seeed_cloud.provider import SeeedCloudProvider
+
+    class _AuthClient:
+        def __init__(self, base_url: str, token: str) -> None:
+            self.base_url = base_url
+            self.token = token
+
+        def list_flavors(self):
+            return []
+
+        def authenticated(self):
+            return False, "invalid or expired token"
+
+    monkeypatch.setattr(provider_module, "SeeedCloudClient", _AuthClient)
+
+    provider = SeeedCloudProvider(base_url="https://gpu.example.com/api", token="expired-token")
+
+    assert provider.is_configured() is True
+    assert provider.auth_status() == (False, "invalid or expired token")
+
+
 def test_provider_uploads_local_lerobot_dataset_before_start(monkeypatch, tmp_path) -> None:
     from lelab_compute_seeed_cloud.provider import SeeedCloudProvider
 

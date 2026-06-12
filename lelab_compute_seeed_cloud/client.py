@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Callable
 from pathlib import Path
@@ -94,8 +96,15 @@ class SeeedCloudClient:
     def health(self) -> None:
         self._request("GET", "/health")
 
+    def authenticated(self) -> tuple[bool, str | None]:
+        try:
+            self._request("GET", "/auth/me")
+        except RuntimeError as exc:
+            return False, str(exc)
+        return True, None
+
     def list_flavors(self) -> list[dict[str, Any]]:
-        payload = self._request("GET", "/v2/lelab/flavors")
+        payload = self._public_request("GET", "/v2/lelab/flavors")
         flavors = payload.get("flavors", [])
         if not isinstance(flavors, list):
             return []
@@ -171,6 +180,21 @@ class SeeedCloudClient:
             raise RuntimeError(str(data.get("message") or data.get("error") or f"Seeed Cloud API returned {code}"))
         return data
 
+    def _public_request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        body = None if payload is None else json.dumps(payload).encode("utf-8")
+        headers = {
+            "Content-Type": "application/json",
+        }
+        url = f"{self.base_url}{path}"
+        if self._transport is not None:
+            data = self._transport(method, url, headers, body)
+        else:
+            data = self._urllib_request(method, url, headers, body)
+        code = int(data.get("code", 200))
+        if code >= 400:
+            raise RuntimeError(str(data.get("message") or data.get("error") or f"Seeed Cloud API returned {code}"))
+        return data
+
     def _urllib_request(
         self,
         method: str,
@@ -195,19 +219,27 @@ class SeeedCloudClient:
 
     def _upload_file(self, upload_url: str, archive_path: Path) -> None:
         if self._transport is not None:
-            self._transport("PUT", upload_url, {"Content-Type": "application/gzip"}, archive_path.read_bytes())
+            self._transport("PUT", upload_url, {}, archive_path.read_bytes())
             return
-        req = urllib.request.Request(
-            upload_url,
-            data=archive_path.read_bytes(),
-            headers={"Content-Type": "application/gzip"},
-            method="PUT",
-        )
+        body = archive_path.read_bytes()
+        parsed = urllib.parse.urlsplit(upload_url)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise RuntimeError("Seeed Cloud dataset upload URL is invalid")
+        target = urllib.parse.urlunsplit(("", "", parsed.path or "/", parsed.query, ""))
+        conn_cls = http.client.HTTPSConnection if parsed.scheme == "https" else http.client.HTTPConnection
+        conn = conn_cls(parsed.netloc, timeout=self._timeout)
         try:
-            with urllib.request.urlopen(req, timeout=self._timeout) as resp:
-                resp.read()
-        except urllib.error.HTTPError as exc:
-            raise RuntimeError(str(exc.reason)) from exc
+            conn.putrequest("PUT", target, skip_accept_encoding=True)
+            conn.putheader("Content-Length", str(len(body)))
+            conn.endheaders()
+            conn.send(body)
+            resp = conn.getresponse()
+            raw = resp.read()
+        finally:
+            conn.close()
+        if resp.status < 200 or resp.status >= 300:
+            message = raw.decode("utf-8", errors="ignore").strip() or resp.reason
+            raise RuntimeError(message)
 
 
 def _job_from_payload(payload: dict[str, Any]) -> SeeedCloudJob:

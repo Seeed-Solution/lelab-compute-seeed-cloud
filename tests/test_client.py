@@ -3,6 +3,10 @@ from __future__ import annotations
 import json
 
 
+class _UrlopenMustNotBeUsed(Exception):
+    pass
+
+
 def test_create_training_job_posts_lelab_training_payload() -> None:
     from lelab_compute_seeed_cloud.client import SeeedCloudClient
 
@@ -191,6 +195,73 @@ def test_upload_dataset_archive_uses_direct_upload_flow(tmp_path) -> None:
     assert [c["method"] for c in calls] == ["POST", "PUT", "POST"]
     assert calls[1]["body"] == b"dataset-bytes"
     assert "Authorization" not in calls[1]["headers"]
+    assert "Content-Type" not in calls[1]["headers"]
+
+
+def test_upload_file_sends_presigned_put_without_content_type(monkeypatch, tmp_path) -> None:
+    import http.client
+
+    from lelab_compute_seeed_cloud import client as client_module
+
+    archive = tmp_path / "dataset.tar.gz"
+    archive.write_bytes(b"dataset-bytes")
+    requests: list[dict] = []
+
+    class FakeResponse:
+        status = 200
+        reason = "OK"
+
+        def read(self):
+            return b""
+
+    class FakeHTTPSConnection:
+        def __init__(self, host: str, timeout: float):
+            self.host = host
+            self.timeout = timeout
+            self.headers: dict[str, str] = {}
+
+        def putrequest(self, method: str, target: str, **kwargs):
+            self.method = method
+            self.target = target
+
+        def putheader(self, name: str, value: str):
+            self.headers[name] = value
+
+        def endheaders(self):
+            pass
+
+        def send(self, body: bytes):
+            requests.append(
+                {
+                    "host": self.host,
+                    "timeout": self.timeout,
+                    "method": self.method,
+                    "target": self.target,
+                    "headers": dict(self.headers),
+                    "body": body,
+                }
+            )
+
+        def getresponse(self):
+            return FakeResponse()
+
+        def close(self):
+            pass
+
+    def fail_urlopen(*args, **kwargs):
+        raise _UrlopenMustNotBeUsed("urllib urlopen adds a default Content-Type to PUT bodies")
+
+    monkeypatch.setattr(client_module.urllib.request, "urlopen", fail_urlopen)
+    monkeypatch.setattr(http.client, "HTTPSConnection", FakeHTTPSConnection)
+
+    client = client_module.SeeedCloudClient("https://gpu.example.com/api", "token-123")
+
+    client._upload_file("https://uploads.example.com/dataset.tar.gz?x-oss-signature=abc", archive)
+
+    assert requests[0]["method"] == "PUT"
+    assert requests[0]["target"] == "/dataset.tar.gz?x-oss-signature=abc"
+    assert requests[0]["headers"] == {"Content-Length": str(len(b"dataset-bytes"))}
+    assert requests[0]["body"] == b"dataset-bytes"
 
 
 def test_list_flavors_gets_dynamic_catalog() -> None:
@@ -244,7 +315,61 @@ def test_list_flavors_gets_dynamic_catalog() -> None:
             "method": "GET",
             "url": "https://gpu.example.com/api/v2/lelab/flavors",
             "headers": {
-                "Authorization": "Bearer token-123",
+                "Content-Type": "application/json",
+            },
+            "body": None,
+        }
+    ]
+
+
+def test_list_flavors_uses_public_catalog_without_token() -> None:
+    from lelab_compute_seeed_cloud.client import SeeedCloudClient
+
+    calls: list[dict] = []
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        calls.append({"method": method, "url": url, "headers": headers, "body": body})
+        return {"code": 200, "flavors": []}
+
+    client = SeeedCloudClient(
+        base_url="https://gpu.example.com/api",
+        token="expired-token",
+        transport=transport,
+    )
+
+    assert client.list_flavors() == []
+    assert calls == [
+        {
+            "method": "GET",
+            "url": "https://gpu.example.com/api/v2/lelab/flavors",
+            "headers": {"Content-Type": "application/json"},
+            "body": None,
+        }
+    ]
+
+
+def test_authenticated_reports_expired_token() -> None:
+    from lelab_compute_seeed_cloud.client import SeeedCloudClient
+
+    calls: list[dict] = []
+
+    def transport(method: str, url: str, headers: dict[str, str], body: bytes | None):
+        calls.append({"method": method, "url": url, "headers": headers, "body": body})
+        return {"code": 401, "message": "invalid or expired token"}
+
+    client = SeeedCloudClient(
+        base_url="https://gpu.example.com/api",
+        token="expired-token",
+        transport=transport,
+    )
+
+    assert client.authenticated() == (False, "invalid or expired token")
+    assert calls == [
+        {
+            "method": "GET",
+            "url": "https://gpu.example.com/api/auth/me",
+            "headers": {
+                "Authorization": "Bearer expired-token",
                 "Content-Type": "application/json",
             },
             "body": None,

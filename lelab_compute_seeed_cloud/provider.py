@@ -49,6 +49,13 @@ class SeeedCloudProvider:
     def is_configured(self) -> bool:
         return bool(self.base_url and self.token)
 
+    def auth_status(self) -> tuple[bool, str | None]:
+        if not self.base_url:
+            return False, None
+        if not self.token:
+            return False, "missing token"
+        return SeeedCloudClient(self.base_url, self.token).authenticated()
+
     def list_flavors(self) -> list[dict]:
         flavors = self._ensure_flavors_loaded()
         return [dict(flavor) for flavor in flavors]
@@ -93,7 +100,7 @@ class SeeedCloudProvider:
     def _ensure_flavors_loaded(self) -> list[dict]:
         if self._flavors is not None:
             return self._flavors
-        if not self.is_configured():
+        if not self.base_url:
             self._flavors = []
             self._refresh_gpu_type_map()
             return self._flavors
