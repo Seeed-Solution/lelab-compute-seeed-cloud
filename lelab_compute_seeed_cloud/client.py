@@ -71,15 +71,19 @@ class SeeedCloudClient:
         upload_file_name = file_name or archive_path.name
         plan = self._request("POST", "/datasets/upload-init", {"fileName": upload_file_name})
         dataset_id = str(plan.get("datasetId") or plan.get("dataset_id") or "")
+        job_id = str(plan.get("jobId") or plan.get("job_id") or "")
         object_key = str(plan.get("objectKey") or plan.get("object_key") or "")
         upload_url = str(plan.get("uploadUrl") or plan.get("upload_url") or "")
         if not dataset_id or not object_key or not upload_url:
             raise RuntimeError("Seeed Cloud dataset upload-init response is missing datasetId, objectKey, or uploadUrl")
         self._upload_file(upload_url, archive_path)
+        complete_payload = {"datasetId": dataset_id, "fileName": upload_file_name, "objectKey": object_key}
+        if job_id:
+            complete_payload["jobId"] = job_id
         complete = self._request(
             "POST",
             "/datasets/upload-complete",
-            {"datasetId": dataset_id, "fileName": upload_file_name, "objectKey": object_key},
+            complete_payload,
         )
         return str(complete.get("id") or complete.get("datasetId") or complete.get("dataset_id") or dataset_id)
 

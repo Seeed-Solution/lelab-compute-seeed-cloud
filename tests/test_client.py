@@ -178,6 +178,7 @@ def test_upload_dataset_archive_uses_direct_upload_flow(tmp_path) -> None:
             return {
                 "datasetId": "lerobot_ds_uploaded",
                 "fileName": "dataset.tar.gz",
+                "jobId": "lerobot-job-upload-1",
                 "objectKey": "datasets/tmp/dataset.tar.gz",
                 "uploadUrl": "https://uploads.example.com/dataset.tar.gz",
             }
@@ -196,6 +197,12 @@ def test_upload_dataset_archive_uses_direct_upload_flow(tmp_path) -> None:
     assert calls[1]["body"] == b"dataset-bytes"
     assert "Authorization" not in calls[1]["headers"]
     assert "Content-Type" not in calls[1]["headers"]
+    assert json.loads(calls[2]["body"].decode("utf-8")) == {
+        "datasetId": "lerobot_ds_uploaded",
+        "fileName": "dataset.tar.gz",
+        "jobId": "lerobot-job-upload-1",
+        "objectKey": "datasets/tmp/dataset.tar.gz",
+    }
 
 
 def test_upload_file_sends_presigned_put_without_content_type(monkeypatch, tmp_path) -> None:
